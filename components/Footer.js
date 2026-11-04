@@ -14,6 +14,14 @@ const PHONES = ['9791368249', '8300770783'];
 const EMAIL = 'purple.queen2512@gmail.com';
 const DEFAULT_WHATSAPP = '919791368249';
 
+// Social links. Only plain data here: the icons are mapped by `key` inside FooterLinks
+// (icon components can't be passed from a server component to a client component).
+const SOCIALS = [
+  { key: 'instagram', label: 'Instagram', href: 'https://www.instagram.com/shery_alex_hannie' },
+  { key: 'facebook', label: 'Facebook', href: 'https://www.facebook.com/share/1D1tEus9HB/' },
+  { key: 'youtube', label: 'YouTube', href: 'https://youtube.com/@purplequeen-ft2pn' },
+];
+
 // Palette: #6B2682 #F7B900 #FFF5E8 #24052F #D9B4E8
 // Medium purple footer with ivory text and gold accents.
 // Keep BG in sync with CouponMarquee and Navbar. Keep the rest in sync with FooterLinks.
@@ -72,6 +80,7 @@ export default async function Footer() {
           // categories={categories}
           quickLinks={quickLinks}
           whatsapp={whatsapp}
+          socials={SOCIALS}
           phones={PHONES}
           email={EMAIL}
         />

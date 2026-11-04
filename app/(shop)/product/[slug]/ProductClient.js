@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import dynamic from 'next/dynamic';
-import { Star, ShoppingBag, Zap, Heart, Share2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Star, ShoppingBag, Zap, Heart, Share2, ChevronLeft, ChevronRight, ZoomIn } from 'lucide-react';
 import { formatINR } from '@/lib/utils';
 import { getSizeStock, getCombinedStock } from '@/lib/stock';
 import { applyDiscount, isDiscountLive } from '@/lib/discount';
@@ -21,6 +21,7 @@ import toast from 'react-hot-toast';
 // Only loaded when the user actually opens them
 const SizeChartModal = dynamic(() => import('@/components/SizeChartModal'), { ssr: false });
 const Lightbox = dynamic(() => import('@/components/Lightbox'), { ssr: false });
+const ImageZoomModal = dynamic(() => import('@/components/ImageZoomModal'), { ssr: false });
 
 // Design tokens: purple / gold / ivory system.
 // Theme: #4B087A (royal purple), #F7B900 (gold), #FFF5E8 (ivory), #24052F (deep plum), #D9B4E8 (lavender)
@@ -64,6 +65,7 @@ export default function ProductClient({ data }) {
   const [mounted, setMounted] = useState(false);
   const [lightboxImg, setLightboxImg] = useState(null);
   const [sizeChartOpen, setSizeChartOpen] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   // true when the customer opened this page from the Discounts section (?src=discount).
   // Read from the URL in the browser so the product page itself stays cacheable.
@@ -166,7 +168,7 @@ export default function ProductClient({ data }) {
   // for reduced-motion users. Depending on activeImage restarts the timer
   // after any manual change.
   const imageCount = images.length;
-  const modalOpen = !!lightboxImg || sizeChartOpen;
+  const modalOpen = !!lightboxImg || sizeChartOpen || zoomOpen;
   useEffect(() => {
     if (!AUTOPLAY_ENABLED || imageCount < 2 || paused || modalOpen) return;
     if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
@@ -310,17 +312,35 @@ export default function ProductClient({ data }) {
               onMouseEnter={() => setPaused(true)}
               onMouseLeave={() => setPaused(false)}
             >
+              {/* Tap / click the image to open the zoom viewer */}
               {images[activeImage] && (
-                <Image
-                  key={images[activeImage]}
-                  src={images[activeImage]}
-                  alt={product.name}
-                  fill
-                  sizes="(max-width:640px) 100vw, 48vw"
-                  quality={75}
-                  className="object-cover"
-                  priority={activeImage === 0}
-                />
+                <button
+                  type="button"
+                  onClick={() => setZoomOpen(true)}
+                  aria-label="Zoom image"
+                  className="absolute inset-0 cursor-zoom-in"
+                >
+                  <Image
+                    key={images[activeImage]}
+                    src={images[activeImage]}
+                    alt={product.name}
+                    fill
+                    sizes="(max-width:640px) 100vw, 48vw"
+                    quality={75}
+                    className="object-cover"
+                    priority={activeImage === 0}
+                  />
+                </button>
+              )}
+
+              {/* Small hint so people know the image can be zoomed */}
+              {images[activeImage] && (
+                <div
+                  className="absolute bottom-3 left-3 z-10 w-8 h-8 flex items-center justify-center rounded-full pointer-events-none"
+                  style={{ background: 'rgba(255,245,232,0.92)' }}
+                >
+                  <ZoomIn size={15} strokeWidth={1.8} style={{ color: INK }} />
+                </div>
               )}
 
               {/* Like / share, overlaid top-right on the image (all screen sizes) */}
@@ -674,6 +694,15 @@ export default function ProductClient({ data }) {
       {mounted && lightboxImg && <Lightbox src={lightboxImg} onClose={() => setLightboxImg(null)} />}
       {mounted && sizeChartOpen && sizeChartImages.length > 0 && (
         <SizeChartModal images={sizeChartImages} onClose={() => setSizeChartOpen(false)} />
+      )}
+      {mounted && zoomOpen && images.length > 0 && (
+        <ImageZoomModal
+          images={images}
+          index={activeImage}
+          onIndexChange={setActiveImage}
+          onClose={() => setZoomOpen(false)}
+          alt={product.name}
+        />
       )}
     </div>
   );

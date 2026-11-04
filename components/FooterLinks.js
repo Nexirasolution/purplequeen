@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Instagram, Facebook, Youtube } from 'lucide-react';
 
 // Palette: #4B087A #F7B900 #FFF5E8 #24052F #D9B4E8
 // Keep in sync with Footer.
@@ -10,6 +10,14 @@ const ACCENT = '#F7B900';
 const TEXT = '#FFF5E8';
 const TEXT_SOFT = 'rgba(255,245,232,0.75)';
 const LINE = 'rgba(255,245,232,0.2)';
+
+// Footer passes plain keys (server -> client components can't pass icon components),
+// and the icons are looked up here.
+const SOCIAL_ICONS = {
+  instagram: Instagram,
+  facebook: Facebook,
+  youtube: Youtube,
+};
 
 // Formats an Indian number for display: 9791368249 or 919791368249 -> +91 97913 68249
 function formatPhone(num = '') {
@@ -59,6 +67,7 @@ export default function FooterLinks({
   // categories = [],
   quickLinks = [],
   whatsapp,
+  socials = [],
   phones = [],
   email,
 }) {
@@ -100,18 +109,38 @@ export default function FooterLinks({
       {/* Connect */}
       <div className="sm:col-span-3">
         <AccordionSection id="connect" title="Connect" openSection={openSection} onToggle={toggle}>
-          {whatsapp && (
+          {(whatsapp || socials.length > 0) && (
             <div className="flex gap-2 mb-5">
-              <a
-                href={`https://wa.me/${whatsapp}`}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="WhatsApp"
-                className="flex items-center justify-center w-9 h-9 rounded-full transition-opacity hover:opacity-75"
-                style={{ background: 'transparent', border: `1px solid ${LINE}`, color: TEXT }}
-              >
-                <WhatsAppIcon size={16} />
-              </a>
+              {whatsapp && (
+                <a
+                  href={`https://wa.me/${whatsapp}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="WhatsApp"
+                  className="flex items-center justify-center w-9 h-9 rounded-full transition-opacity hover:opacity-75"
+                  style={{ background: 'transparent', border: `1px solid ${LINE}`, color: TEXT }}
+                >
+                  <WhatsAppIcon size={16} />
+                </a>
+              )}
+
+              {socials.map(({ key, label, href }) => {
+                const Icon = SOCIAL_ICONS[key];
+                if (!Icon) return null;
+                return (
+                  <a
+                    key={key}
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={label}
+                    className="flex items-center justify-center w-9 h-9 rounded-full transition-opacity hover:opacity-75"
+                    style={{ background: 'transparent', border: `1px solid ${LINE}`, color: TEXT }}
+                  >
+                    <Icon size={16} strokeWidth={1.8} />
+                  </a>
+                );
+              })}
             </div>
           )}
 
