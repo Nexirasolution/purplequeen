@@ -35,6 +35,8 @@ function emptyVariant() {
     images: [''],
     price: '',
     compareAtPrice: '',
+    stockMode: 'size', // 'size' = stock per size, 'common' = one shared pool
+    commonStock: '',
     sizes: [emptySize()],
   };
 }
@@ -50,9 +52,12 @@ function normalizeSizeChart(value) {
 }
 
 // Existing products may have sizes with no price (null/undefined): show them as blank inputs.
+// Older variants have no stockMode: they are "per size".
 function normalizeVariants(variants) {
   return (variants || []).map((v) => ({
     ...v,
+    stockMode: v.stockMode === 'common' ? 'common' : 'size',
+    commonStock: v.commonStock ?? '',
     sizes: (v.sizes || []).map((s) => ({ ...s, price: s.price ?? '' })),
   }));
 }
@@ -506,6 +511,15 @@ export default function ProductForm({ initial, productId }) {
         toast.error(`Variant ${missing + 1} needs at least one size`);
         return;
       }
+
+      // Common stock: the shared pool must be entered
+      const noCommon = form.variants.findIndex(
+        (v) => v.stockMode === 'common' && (v.commonStock === '' || v.commonStock == null || Number(v.commonStock) < 0)
+      );
+      if (noCommon !== -1) {
+        toast.error(`Variant ${noCommon + 1}: enter the common stock, or switch to "Stock per size"`);
+        return;
+      }
     }
 
     // Discount validation (only when switched on)
@@ -590,15 +604,20 @@ export default function ProductForm({ initial, productId }) {
         })),
       variants: form.variants.map((v) => {
         const toPrice = (p) => (p === '' || p == null ? null : Number(p));
+        // Common stock only makes sense for categories that have sizes
+        const isCommonMode = hasSizes && v.stockMode === 'common';
+
         // No-size category: ONE hidden "One Size" entry holds the stock / price.
         // Size category: every row needs a name; blank rows are dropped.
+        // Common mode: size rows are just choices, their own stock is forced to 0
+        // (the shared pool lives in variant.commonStock).
         const sizes = hasSizes
           ? v.sizes
               .filter((s) => (s.size || '').trim())
               .map((s) => ({
                 ...s,
                 size: s.size.trim(),
-                stock: Number(s.stock) || 0,
+                stock: isCommonMode ? 0 : Number(s.stock) || 0,
                 // blank = use the variant price
                 price: toPrice(s.price),
               }))
@@ -616,6 +635,8 @@ export default function ProductForm({ initial, productId }) {
           price: Number(v.price),
           compareAtPrice: Number(v.compareAtPrice) || 0,
           images: v.images.filter(Boolean),
+          stockMode: isCommonMode ? 'common' : 'size',
+          commonStock: isCommonMode ? Math.max(0, Number(v.commonStock) || 0) : 0,
           sizes,
         };
       }),
@@ -895,7 +916,9 @@ export default function ProductForm({ initial, productId }) {
           </button>
         </div>
 
-        {form.variants.map((v, vIdx) => (
+        {form.variants.map((v, vIdx) => {
+          const isCommonMode = hasSizes && v.stockMode === 'common';
+          return (
           <div key={vIdx} style={cardStyle}>
             {/* Variant header */}
             <div
@@ -974,8 +997,57 @@ export default function ProductForm({ initial, productId }) {
 
             {hasSizes ? (
               <>
+                {/* Stock type: per size, or one common pool for all sizes */}
+                <div className="flex flex-wrap items-center gap-4 mb-2">
+                  <span style={{ fontSize: '12px', color: INK_SOFT, fontFamily: 'sans-serif', fontWeight: '500' }}>
+                    Stock type
+                  </span>
+                  {[
+                    ['size', 'Stock per size'],
+                    ['common', 'Common stock (shared by all sizes)'],
+                  ].map(([val, text]) => (
+                    <label
+                      key={val}
+                      className="flex items-center gap-1.5 text-sm cursor-pointer"
+                      style={{ color: INK, fontFamily: 'sans-serif' }}
+                    >
+                      <input
+                        type="radio"
+                        name={`stockMode-${vIdx}`}
+                        checked={(v.stockMode || 'size') === val}
+                        onChange={() => updateVariant(vIdx, 'stockMode', val)}
+                        style={{ accentColor: PURPLE, width: '15px', height: '15px' }}
+                      />
+                      {text}
+                    </label>
+                  ))}
+                </div>
+
+                {isCommonMode && (
+                  <div
+                    className="mb-3 p-3"
+                    style={{ border: `1px solid ${LINE}`, borderRadius: '4px', background: WASH }}
+                  >
+                    <label style={labelStyle}>Common stock *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="e.g. 50 (total pieces for this colour)"
+                      style={{ ...inputStyle, maxWidth: '260px' }}
+                      value={v.commonStock ?? ''}
+                      onChange={(e) => updateVariant(vIdx, 'commonStock', e.target.value)}
+                      onFocus={(e) => (e.target.style.borderColor = PURPLE)}
+                      onBlur={(e) => (e.target.style.borderColor = LINE)}
+                    />
+                    <p style={{ fontSize: '11px', color: INK_SOFT, fontFamily: 'sans-serif', marginTop: '6px' }}>
+                      Customers still choose a size, but every order is deducted from this one stock.
+                      Add the sizes you offer below (stock is not needed per size).
+                    </p>
+                  </div>
+                )}
+
                 <p style={{ fontSize: '12px', color: INK_SOFT, fontFamily: 'sans-serif', fontWeight: '500', marginBottom: '2px' }}>
-                  Sizes, Stock &amp; Price
+                  {isCommonMode ? 'Sizes & Price' : 'Sizes, Stock & Price'}
                 </p>
                 <p style={{ fontSize: '11px', color: INK_SOFT, fontFamily: 'sans-serif', marginBottom: '8px' }}>
                   Leave a size's price blank to use the default price above. Customers see each size's price on the product page.
@@ -990,15 +1062,17 @@ export default function ProductForm({ initial, productId }) {
                       onFocus={(e) => (e.target.style.borderColor = PURPLE)}
                       onBlur={(e) => (e.target.style.borderColor = LINE)}
                     />
-                    <input
-                      type="number"
-                      placeholder="Stock"
-                      style={{ ...inputStyle, width: '90px', marginTop: 0 }}
-                      value={s.stock}
-                      onChange={(e) => updateSize(vIdx, sIdx, 'stock', e.target.value)}
-                      onFocus={(e) => (e.target.style.borderColor = PURPLE)}
-                      onBlur={(e) => (e.target.style.borderColor = LINE)}
-                    />
+                    {!isCommonMode && (
+                      <input
+                        type="number"
+                        placeholder="Stock"
+                        style={{ ...inputStyle, width: '90px', marginTop: 0 }}
+                        value={s.stock}
+                        onChange={(e) => updateSize(vIdx, sIdx, 'stock', e.target.value)}
+                        onFocus={(e) => (e.target.style.borderColor = PURPLE)}
+                        onBlur={(e) => (e.target.style.borderColor = LINE)}
+                      />
+                    )}
                     <input
                       type="number"
                       min="0"
@@ -1077,7 +1151,8 @@ export default function ProductForm({ initial, productId }) {
               </>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Discount: the offer price is used ONLY when a customer buys this product

@@ -25,6 +25,11 @@ export default function BulkAddProductsPage() {
   const [stockBySize, setStockBySize] = useState({}); // { S: 10, M: 10, ... }
   const [priceBySize, setPriceBySize] = useState({}); // { S: '', M: '1299', ... } blank = use default price
 
+  // Stock type for size categories: 'size' = stock per size, 'common' = one shared pool per product
+  const [stockMode, setStockMode] = useState('size');
+  const [commonStock, setCommonStock] = useState('');
+  const [commonSizes, setCommonSizes] = useState({}); // { S: true, M: true, ... } sizes offered in common mode
+
   // For categories WITHOUT sizes: one stock / price for every product
   const [noSizeStock, setNoSizeStock] = useState('');
   const [noSizePrice, setNoSizePrice] = useState('');
@@ -71,6 +76,7 @@ export default function BulkAddProductsPage() {
   const selectedCategory = categories.find((c) => c._id === category);
   // Old categories have no `hasSizes` field => treated as "has sizes"
   const hasSizes = selectedCategory ? selectedCategory.hasSizes !== false : true;
+  const isCommonMode = hasSizes && stockMode === 'common';
   const titlePreview = (selectedCategory?.name || '')
     .trim()
     .toUpperCase()
@@ -82,6 +88,9 @@ export default function BulkAddProductsPage() {
     setCategorySizes(sizes);
     setStockBySize(Object.fromEntries(sizes.map((s) => [s, ''])));
     setPriceBySize(Object.fromEntries(sizes.map((s) => [s, ''])));
+    setCommonSizes(Object.fromEntries(sizes.map((s) => [s, true])));
+    setCommonStock('');
+    setStockMode('size');
     setManualSizes([]);
     setManualSizeName('');
     setManualSizeStock('');
@@ -197,24 +206,47 @@ export default function BulkAddProductsPage() {
 
     let sizes;
     if (hasSizes) {
-      // Combine predefined-size stock/price and manually-added sizes
-      const fromPredefined = Object.entries(stockBySize)
-        .filter(([, stock]) => stock !== '')
-        .map(([size, stock]) => ({ size, stock: Number(stock), price: toSizePrice(priceBySize[size]) }));
-
-      const fromManual = manualSizes.map((s) => ({
-        size: s.size,
-        stock: Number(s.stock) || 0,
-        price: toSizePrice(s.price),
-      }));
-
-      sizes = [...fromPredefined, ...fromManual];
-
-      if (sizes.length === 0) {
-        if (categorySizes.length === 0) {
-          return toast.error('This category has no sizes configured — add a size manually below, or set sizes on the category first.');
+      if (isCommonMode) {
+        // Common stock: sizes are only choices (stock 0), the pool is sent separately
+        if (commonStock === '' || Number(commonStock) < 0) {
+          return toast.error('Enter the common stock for each product');
         }
-        return toast.error('Enter stock for at least one size');
+        const fromPredefined = categorySizes
+          .filter((size) => commonSizes[size])
+          .map((size) => ({ size, stock: 0, price: toSizePrice(priceBySize[size]) }));
+        const fromManual = manualSizes.map((s) => ({
+          size: s.size,
+          stock: 0,
+          price: toSizePrice(s.price),
+        }));
+        sizes = [...fromPredefined, ...fromManual];
+
+        if (sizes.length === 0) {
+          if (categorySizes.length === 0) {
+            return toast.error('This category has no sizes configured — add a size manually below, or set sizes on the category first.');
+          }
+          return toast.error('Select at least one size');
+        }
+      } else {
+        // Combine predefined-size stock/price and manually-added sizes
+        const fromPredefined = Object.entries(stockBySize)
+          .filter(([, stock]) => stock !== '')
+          .map(([size, stock]) => ({ size, stock: Number(stock), price: toSizePrice(priceBySize[size]) }));
+
+        const fromManual = manualSizes.map((s) => ({
+          size: s.size,
+          stock: Number(s.stock) || 0,
+          price: toSizePrice(s.price),
+        }));
+
+        sizes = [...fromPredefined, ...fromManual];
+
+        if (sizes.length === 0) {
+          if (categorySizes.length === 0) {
+            return toast.error('This category has no sizes configured — add a size manually below, or set sizes on the category first.');
+          }
+          return toast.error('Enter stock for at least one size');
+        }
       }
     } else {
       // Category without sizes: one hidden "One Size" entry carries stock / price
@@ -252,6 +284,9 @@ export default function BulkAddProductsPage() {
           price: Number(price),
           compareAtPrice: Number(compareAtPrice) || 0,
           sizes,
+          // Stock type applied to every product's variant in this batch
+          stockMode: isCommonMode ? 'common' : 'size',
+          commonStock: isCommonMode ? Math.max(0, Number(commonStock) || 0) : 0,
           images: imageUrls,
           isReadyToShip,
           sizeChart: hasSizes ? sizeChart : [],
@@ -653,25 +688,87 @@ export default function BulkAddProductsPage() {
           </div>
         )}
 
-        {/* Predefined sizes from the category: stock + optional price per size */}
+        {/* Stock type (size categories only): per size, or ONE common pool per product */}
+        {category && hasSizes && (
+          <div className="border border-brand-ink/10 rounded-lg p-3">
+            <p className="text-sm font-medium mb-2">Stock type</p>
+            <div className="flex flex-wrap gap-4">
+              {[
+                ['size', 'Stock per size'],
+                ['common', 'Common stock (shared by all sizes)'],
+              ].map(([val, text]) => (
+                <label key={val} className="flex items-center gap-1.5 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="bulkStockMode"
+                    checked={stockMode === val}
+                    onChange={() => setStockMode(val)}
+                    className="w-4 h-4"
+                  />
+                  {text}
+                </label>
+              ))}
+            </div>
+
+            {isCommonMode && (
+              <div className="mt-3">
+                <label className="block text-xs text-brand-ink/50 mb-1">Common stock (per product)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={commonStock}
+                  onChange={(e) => setCommonStock(e.target.value)}
+                  placeholder="e.g. 50"
+                  className="w-32 px-2 py-1.5 text-sm rounded-lg border border-brand-ink/10 outline-none"
+                />
+                <p className="text-xs text-brand-ink/40 mt-1">
+                  Every product in this batch gets this one stock. Customers still pick a size, but each order is
+                  deducted from this common stock.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Predefined sizes from the category */}
         {hasSizes && categorySizes.length > 0 && (
           <div>
-            <label className="block text-sm font-medium mb-1">Stock &amp; price per size (applies to every product)</label>
+            <label className="block text-sm font-medium mb-1">
+              {isCommonMode
+                ? 'Sizes offered & price (applies to every product)'
+                : 'Stock & price per size (applies to every product)'}
+            </label>
             <p className="text-xs text-brand-ink/40 mb-2">
-              Leave a size's price blank to use the default price above.
+              {isCommonMode
+                ? "Tick the sizes customers can choose. Leave a size's price blank to use the default price above."
+                : "Leave a size's price blank to use the default price above."}
             </p>
             <div className="flex flex-wrap gap-x-5 gap-y-3">
               {categorySizes.map((size) => (
                 <div key={size} className="flex items-center gap-2">
-                  <span className="text-xs font-semibold w-8">{size}</span>
-                  <input
-                    type="number"
-                    min="0"
-                    value={stockBySize[size] ?? ''}
-                    onChange={(e) => setStockBySize((prev) => ({ ...prev, [size]: e.target.value }))}
-                    placeholder="Stock"
-                    className="w-20 px-2 py-1.5 text-sm rounded-lg border border-brand-ink/10 outline-none"
-                  />
+                  {isCommonMode ? (
+                    <label className="flex items-center gap-1.5 text-xs font-semibold w-14 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={!!commonSizes[size]}
+                        onChange={(e) => setCommonSizes((prev) => ({ ...prev, [size]: e.target.checked }))}
+                        className="w-4 h-4"
+                      />
+                      {size}
+                    </label>
+                  ) : (
+                    <>
+                      <span className="text-xs font-semibold w-8">{size}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={stockBySize[size] ?? ''}
+                        onChange={(e) => setStockBySize((prev) => ({ ...prev, [size]: e.target.value }))}
+                        placeholder="Stock"
+                        className="w-20 px-2 py-1.5 text-sm rounded-lg border border-brand-ink/10 outline-none"
+                      />
+                    </>
+                  )}
                   <input
                     type="number"
                     min="0"
@@ -704,17 +801,19 @@ export default function BulkAddProductsPage() {
                   className="w-32 px-2 py-1.5 text-sm rounded-lg border border-brand-ink/10 outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-xs text-brand-ink/50 mb-1">Stock</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={manualSizeStock}
-                  onChange={(e) => setManualSizeStock(e.target.value)}
-                  placeholder="0"
-                  className="w-24 px-2 py-1.5 text-sm rounded-lg border border-brand-ink/10 outline-none"
-                />
-              </div>
+              {!isCommonMode && (
+                <div>
+                  <label className="block text-xs text-brand-ink/50 mb-1">Stock</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={manualSizeStock}
+                    onChange={(e) => setManualSizeStock(e.target.value)}
+                    placeholder="0"
+                    className="w-24 px-2 py-1.5 text-sm rounded-lg border border-brand-ink/10 outline-none"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs text-brand-ink/50 mb-1">Price ₹ (optional)</label>
                 <input
@@ -742,7 +841,8 @@ export default function BulkAddProductsPage() {
                     key={s.size}
                     className="flex items-center gap-1 text-xs bg-white border border-brand-ink/10 rounded-full px-2 py-1"
                   >
-                    {s.size}: {s.stock}{Number(s.price) > 0 ? ` · ₹${s.price}` : ''}
+                    {isCommonMode ? s.size : `${s.size}: ${s.stock}`}
+                    {Number(s.price) > 0 ? ` · ₹${s.price}` : ''}
                     <button type="button" onClick={() => removeManualSize(s.size)}>
                       <X size={12} />
                     </button>

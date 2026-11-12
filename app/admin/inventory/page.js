@@ -5,6 +5,11 @@ import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { Save, Search, X, ChevronDown, ChevronRight } from 'lucide-react';
 
+// Edit-key suffix for a common-stock variant (one shared pool, no size)
+const COMMON = '__common';
+
+const isCommon = (v) => v?.stockMode === 'common';
+
 export default function AdminInventoryPage() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -49,29 +54,38 @@ export default function AdminInventoryPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [zoomImage]);
 
-  function editKey(productId, variantId, size) {
-    return `${productId}-${variantId}-${size}`;
+  // sizeKey = the size name, or COMMON for a common-stock variant's shared pool
+  function editKey(productId, variantId, sizeKey) {
+    return `${productId}-${variantId}-${sizeKey}`;
   }
 
-  function setStock(productId, variantId, size, value) {
-    setEdits((e) => ({ ...e, [editKey(productId, variantId, size)]: value }));
+  function setStock(productId, variantId, sizeKey, value) {
+    setEdits((e) => ({ ...e, [editKey(productId, variantId, sizeKey)]: value }));
   }
 
-  async function saveRow(product, variant, sizeObj) {
-    const key = editKey(product._id, variant._id, sizeObj.size);
+  // Saves one row. For a common-stock row it writes variant.commonStock,
+  // otherwise the stock of that one size. stockMode / commonStock always travel
+  // with the variant so the server never resets a common variant to per-size.
+  async function saveRow(product, variant, row) {
+    const sizeKey = row.common ? COMMON : row.s.size;
+    const key = editKey(product._id, variant._id, sizeKey);
     const newStock = edits[key];
     if (newStock === undefined) return;
+    const n = Math.max(0, Number(newStock) || 0);
 
-    const updatedVariants = (product.variants || []).map((v) =>
-      v._id === variant._id
-        ? {
-            ...v,
-            sizes: (v.sizes || []).map((s) =>
-              s.size === sizeObj.size ? { ...s, stock: Number(newStock) || 0 } : s
-            ),
-          }
-        : v
-    );
+    const updatedVariants = (product.variants || []).map((v) => {
+      if (v._id !== variant._id) return v;
+      if (row.common) {
+        return { ...v, stockMode: 'common', commonStock: n };
+      }
+      return {
+        ...v,
+        stockMode: v.stockMode === 'common' ? 'common' : 'size',
+        commonStock: v.commonStock || 0,
+        sizes: (v.sizes || []).map((s) => (s.size === row.s.size ? { ...s, stock: n } : s)),
+      };
+    });
+
     const res = await fetch(`/api/products/${product._id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -100,12 +114,10 @@ export default function AdminInventoryPage() {
     return variant?.images?.[0] || product?.images?.[0] || null;
   }
 
-  // Saved stock total (ignores in-progress edits so rows don't vanish while typing)
-  function savedStock(p) {
-    return (p.variants || []).reduce(
-      (sum, v) => sum + (v.sizes || []).reduce((s, sz) => s + (Number(sz.stock) || 0), 0),
-      0
-    );
+  // Every stock number a variant holds: one pool (common) or one per size
+  function variantStockValues(v) {
+    if (isCommon(v)) return [Number(v.commonStock) || 0];
+    return (v.sizes || []).map((s) => Number(s.stock) || 0);
   }
 
   function matchesStockFilter(stock) {
@@ -147,9 +159,9 @@ export default function AdminInventoryPage() {
 
     if (stockFilter !== 'all') {
       list = list.filter((p) => {
-        const sizes = (p.variants || []).flatMap((v) => v.sizes || []);
-        if (sizes.length === 0) return stockFilter === 'out'; // no variants = out of stock
-        return sizes.some((s) => matchesStockFilter(s.stock));
+        const values = (p.variants || []).flatMap(variantStockValues);
+        if (values.length === 0) return stockFilter === 'out'; // no variants = out of stock
+        return values.some((n) => matchesStockFilter(n));
       });
     }
 
@@ -174,17 +186,24 @@ export default function AdminInventoryPage() {
     return { direct, total };
   }, [categories, products]);
 
+  // Units in stock for a product, including in-progress edits.
+  // A common-stock variant counts its pool ONCE (never summed per size).
   function productStock(p) {
-    return (p.variants || []).reduce(
-      (sum, v) =>
+    return (p.variants || []).reduce((sum, v) => {
+      if (isCommon(v)) {
+        const key = editKey(p._id, v._id, COMMON);
+        const val = edits[key] !== undefined ? Number(edits[key]) : v.commonStock;
+        return sum + (Number(val) || 0);
+      }
+      return (
         sum +
         (v.sizes || []).reduce((s, sz) => {
           const key = editKey(p._id, v._id, sz.size);
           const val = edits[key] !== undefined ? Number(edits[key]) : sz.stock;
           return s + (Number(val) || 0);
-        }, 0),
-      0
-    );
+        }, 0)
+      );
+    }, 0);
   }
 
   // --- Group filtered products by parent category -> child category ---
@@ -231,20 +250,35 @@ export default function AdminInventoryPage() {
   function renderStockTable(list) {
     const rows = list.flatMap((p) => {
       const variants = p.variants || [];
-      const hasSizes = variants.some((v) => (v.sizes || []).length > 0);
+      const hasSizes = variants.some((v) => (v.sizes || []).length > 0 || isCommon(v));
 
       // product with no variants/sizes -> one placeholder row (still shows image)
       if (!hasSizes) {
-        return [{ key: `${p._id}-empty`, p, v: null, s: null }];
+        return [{ key: `${p._id}-empty`, p, v: null, s: null, common: false }];
       }
-      return variants.flatMap((v) =>
-        (v.sizes || []).map((s) => ({
+
+      return variants.flatMap((v) => {
+        // Common stock: ONE row per variant, editing the shared pool
+        if (isCommon(v)) {
+          return [
+            {
+              key: editKey(p._id, v._id, COMMON),
+              p,
+              v,
+              s: { size: null, stock: Number(v.commonStock) || 0, sku: '' },
+              common: true,
+            },
+          ];
+        }
+        // Per-size stock: one row per size
+        return (v.sizes || []).map((s) => ({
           key: editKey(p._id, v._id, s.size),
           p,
           v,
           s,
-        }))
-      );
+          common: false,
+        }));
+      });
     });
 
     const visibleRows =
@@ -267,11 +301,13 @@ export default function AdminInventoryPage() {
           </tr>
         </thead>
         <tbody>
-          {visibleRows.map(({ key, p, v, s }) => {
+          {visibleRows.map((row) => {
+            const { key, p, v, s, common } = row;
             const value = s ? (edits[key] !== undefined ? edits[key] : s.stock) : 0;
             const outOfStock = !s || Number(value) <= 0;
             const img = variantImage(p, v);
             const alt = `${p.name}${v?.color ? ` - ${v.color}` : ''}`;
+            const sizeKey = common ? COMMON : s?.size;
 
             return (
               <tr
@@ -322,8 +358,21 @@ export default function AdminInventoryPage() {
                 </td>
                 <td className="p-2 text-xs text-brand-ink/50">{p.sku || '—'}</td>
                 <td className="p-2">{v?.color || '—'}</td>
-                <td className="p-2">{s?.size || '—'}</td>
-                <td className="p-2 text-xs text-brand-ink/50">{s?.sku || '—'}</td>
+                <td className="p-2">
+                  {common ? (
+                    <div>
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-brand-ink/10 text-brand-ink/70">
+                        Common stock
+                      </span>
+                      <p className="text-xs text-brand-ink/50 mt-1">
+                        {(v.sizes || []).map((sz) => sz.size).join(', ') || 'No sizes'}
+                      </p>
+                    </div>
+                  ) : (
+                    s?.size || '—'
+                  )}
+                </td>
+                <td className="p-2 text-xs text-brand-ink/50">{common ? '—' : s?.sku || '—'}</td>
                 <td className="p-2">
                   {s ? (
                     <input
@@ -333,7 +382,7 @@ export default function AdminInventoryPage() {
                         Number(value) <= 5 ? 'border-brand-magenta text-brand-magenta' : ''
                       }`}
                       value={value}
-                      onChange={(e) => setStock(p._id, v._id, s.size, e.target.value)}
+                      onChange={(e) => setStock(p._id, v._id, sizeKey, e.target.value)}
                     />
                   ) : (
                     <span className="text-xs text-brand-ink/40">No variants</span>
@@ -342,9 +391,9 @@ export default function AdminInventoryPage() {
                 <td className="p-2">
                   {s && (
                     <button
-                      onClick={() => saveRow(p, v, s)}
+                      onClick={() => saveRow(p, v, row)}
                       className="text-brand-magenta"
-                      title="Save stock"
+                      title={common ? 'Save common stock' : 'Save stock'}
                     >
                       <Save size={16} />
                     </button>

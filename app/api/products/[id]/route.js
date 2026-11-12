@@ -8,6 +8,33 @@ import { computeBasePrice } from '@/lib/pricing';
 import { sanitizeFreeShipping } from '@/lib/freeShipping';
 import { sanitizeOptionGroups } from '@/lib/optionGroups';
 import { sanitizeDiscount } from '@/lib/discount';
+import { NO_SIZE } from '@/lib/noSize';
+
+// Updates skip schema validators, so clean each variant's stock fields here.
+// - Only touches a variant that actually sends `stockMode`, so a partial update
+//   that doesn't know about common stock never flips a variant back to per-size.
+// - 'common' -> commonStock >= 0 and every size row's own stock is forced to 0
+//   (the shared pool is the only stock that counts).
+// - 'size'   -> commonStock reset to 0.
+// - A no-size ("One Size") variant can never be common: it has nothing to choose.
+function sanitizeVariantStock(variants) {
+  if (!Array.isArray(variants)) return variants;
+  return variants.map((v) => {
+    if (!v || !('stockMode' in v)) return v;
+
+    const hasRealSizes = (v.sizes || []).some((s) => s.size && s.size !== NO_SIZE);
+    const isCommon = v.stockMode === 'common' && hasRealSizes;
+
+    return {
+      ...v,
+      stockMode: isCommon ? 'common' : 'size',
+      commonStock: isCommon ? Math.max(0, Number(v.commonStock) || 0) : 0,
+      sizes: isCommon
+        ? (v.sizes || []).map((s) => ({ ...s, stock: 0 }))
+        : v.sizes,
+    };
+  });
+}
 
 // Admin read (?admin=1): always fresh, includes inactive products, and the
 // category stays a plain id so the edit form can post it back safely.
@@ -64,12 +91,15 @@ export const PUT = requireAdmin(async (req, { params }) => {
   if ('optionGroups' in body) body.optionGroups = sanitizeOptionGroups(body.optionGroups);
 
   if (body.variants?.length) {
+    // Clean stockMode / commonStock (updates skip schema validators)
+    body.variants = sanitizeVariantStock(body.variants);
     body.basePrice = computeBasePrice(body.variants);
   }
 
   // Persists whatever is on body (sizeChart / isReadyToShip / sleeveOptions /
   // zipOptions / optionGroups / pantOptions / shawlOptions / freeShipping /
-  // freeShippingStates / discount) as long as the schema defines them.
+  // freeShippingStates / discount / variants[].stockMode / variants[].commonStock)
+  // as long as the schema defines them.
   const product = await Product.findOneAndUpdate(getFilter(id), body, { new: true });
   if (!product) return NextResponse.json({ error: 'Product not found' }, { status: 404 });
 

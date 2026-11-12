@@ -9,10 +9,12 @@ import Combo from '@/models/Combo';
 //
 // Re-checks each cart line against the live database and reports lines that
 // are unavailable, out of stock, or short on quantity. Handles three kinds:
-//   - normal product lines (variant/size + pant/shawl add-on stock)
+//   - normal product lines (variant/size OR common stock + pant/shawl add-on stock)
 //   - multi-product combo lines
 //   - color-pack combo lines (pack stock + per color/size stock; one pack can
 //     be split across several colors AND sizes)
+//
+// A variant can track stock PER SIZE or as ONE COMMON pool (variant.stockMode).
 //
 // Every issue echoes the fields cartKey() uses, so the checkout page can
 // find the exact cart line to remove or adjust.
@@ -57,6 +59,8 @@ function findVariant(product, { variantId, colorName }) {
   );
 }
 
+const isCommon = (variant) => variant?.stockMode === 'common';
+
 export async function POST(req) {
   await dbConnect();
   const body = await req.json().catch(() => ({}));
@@ -100,6 +104,8 @@ export async function POST(req) {
       if (combo.type !== 'color-pack') {
         let broken = false;
         const caps = [];
+        // common-stock variants used by this bundle: key -> { stock, count }
+        const commonNeeds = new Map();
 
         for (const entry of combo.products || []) {
           const p = productMap.get(String(entry.product));
@@ -110,14 +116,31 @@ export async function POST(req) {
           // Only check stock when the admin pinned a specific variant + size
           if (entry.variantId && entry.size) {
             const variant = findVariant(p, { variantId: entry.variantId });
-            const sizeEntry = variant?.sizes?.find((s) => s.size === entry.size);
-            caps.push(sizeEntry?.stock || 0);
+            if (isCommon(variant)) {
+              if (!variant.sizes?.some((s) => s.size === entry.size)) {
+                caps.push(0);
+              } else {
+                const key = `${p._id}:${variant._id}`;
+                const prev = commonNeeds.get(key);
+                commonNeeds.set(key, {
+                  stock: variant.commonStock || 0,
+                  count: (prev?.count || 0) + 1,
+                });
+              }
+            } else {
+              const sizeEntry = variant?.sizes?.find((s) => s.size === entry.size);
+              caps.push(sizeEntry?.stock || 0);
+            }
           }
         }
 
         if (broken) {
           issues.push(makeIssue(item, 'unavailable'));
           continue;
+        }
+        // One pool feeding several entries: each pack uses `count` pieces of it
+        for (const { stock, count } of commonNeeds.values()) {
+          caps.push(Math.floor(stock / count));
         }
         const issue = checkCaps(item, caps);
         if (issue) issues.push(issue);
@@ -160,6 +183,7 @@ export async function POST(req) {
       if (pack.stock != null) caps.push(pack.stock);
 
       const perColorPerPack = new Map(); // color -> pieces of that color in ONE pack (all sizes)
+      const commonByVariant = new Map(); // common-stock variant -> { stock, perPack }
       let unavailable = false;
 
       for (const c of picked) {
@@ -179,8 +203,18 @@ export async function POST(req) {
           break;
         }
 
-        // Real garments come out of this color's stock in THIS size
-        caps.push(Math.floor((sizeEntry.stock || 0) / c.qty));
+        if (isCommon(variant)) {
+          // All sizes of this color draw from ONE pool
+          const k = String(variant._id);
+          const prev = commonByVariant.get(k);
+          commonByVariant.set(k, {
+            stock: variant.commonStock || 0,
+            perPack: (prev?.perPack || 0) + c.qty,
+          });
+        } else {
+          // Real garments come out of this color's stock in THIS size
+          caps.push(Math.floor((sizeEntry.stock || 0) / c.qty));
+        }
 
         perColorPerPack.set(c.name, (perColorPerPack.get(c.name) || 0) + c.qty);
       }
@@ -188,6 +222,10 @@ export async function POST(req) {
       if (unavailable) {
         issues.push(makeIssue(item, 'unavailable'));
         continue;
+      }
+
+      for (const { stock, perPack } of commonByVariant.values()) {
+        caps.push(Math.floor(stock / perPack));
       }
 
       // Admin-set color stock (when present) caps the color across ALL its sizes
@@ -218,7 +256,13 @@ export async function POST(req) {
     }
 
     const sizeEntry = variant.sizes.find((s) => s.size === item.size);
-    const caps = [sizeEntry?.stock || 0];
+
+    // Common stock: the size must still exist, but the stock is the shared pool
+    if (isCommon(variant) && !sizeEntry) {
+      issues.push(makeIssue(item, 'unavailable'));
+      continue;
+    }
+    const caps = [isCommon(variant) ? variant.commonStock || 0 : sizeEntry?.stock || 0];
     let addonUnavailable = false;
 
     if (item.pantOption?.id) {

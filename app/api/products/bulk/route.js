@@ -15,6 +15,8 @@ import { NO_SIZE } from '@/lib/noSize';
 // body: {
 //   category, skuPrefix, description, fabric,
 //   price, compareAtPrice, sizes: [{ size, stock, price? }],
+//   stockMode: 'size' | 'common',   // optional, default 'size'
+//   commonStock: number,            // the shared pool, used only when stockMode = 'common'
 //   images: [url, url, ...], tags,
 //   isReadyToShip, sizeChart: [url, url, ...],
 //   optionGroups: [ { name, required, choices: [{ label, price }] }, ... ],
@@ -28,8 +30,12 @@ import { NO_SIZE } from '@/lib/noSize';
 // - Title = auto-derived from the CATEGORY name + zero-padded number.
 // - SKU = admin-typed short code + zero-padded number.
 // - Each size may carry its own optional `price`; blank/0 => the default `price` is used.
+// - Stock type (applies to every product in the batch):
+//     'size'   -> each size carries its own stock
+//     'common' -> ONE shared pool (commonStock). Sizes are only choices, their own
+//                 stock is stored as 0. Only valid for categories that have sizes.
 // - If the category has NO sizes (hasSizes === false), the products get a single
-//   hidden "One Size" entry that carries the stock / price.
+//   hidden "One Size" entry that carries the stock / price (always 'size' mode).
 // - isReadyToShip / sizeChart / optionGroups / sleeveOptions / zipOptions / free shipping / discount
 //   apply to every product in the batch.
 export const POST = requireAdmin(async (req) => {
@@ -46,6 +52,8 @@ export const POST = requireAdmin(async (req) => {
       price,
       compareAtPrice = 0,
       sizes = [],
+      stockMode = 'size',
+      commonStock = 0,
       images = [],
       tags = [],
       isReadyToShip = false,
@@ -84,12 +92,19 @@ export const POST = requireAdmin(async (req) => {
     if (!cat) return NextResponse.json({ error: 'Category not found' }, { status: 404 });
     const categoryHasSizes = cat.hasSizes !== false;
 
+    // Common stock only makes sense when customers actually pick a size
+    const isCommonMode = categoryHasSizes && stockMode === 'common';
+    if (isCommonMode && (commonStock === '' || commonStock == null || Number(commonStock) < 0)) {
+      return NextResponse.json({ error: 'Common stock is required' }, { status: 400 });
+    }
+
     // Per-size price: only kept when it's a positive number, otherwise null (= use default price)
     let sizeEntries = (sizes || [])
       .filter((s) => s.size)
       .map((s) => ({
         size: s.size,
-        stock: Number(s.stock) || 0,
+        // In common mode the size row holds no stock of its own
+        stock: isCommonMode ? 0 : Number(s.stock) || 0,
         price: Number(s.price) > 0 ? Number(s.price) : null,
       }));
 
@@ -98,7 +113,10 @@ export const POST = requireAdmin(async (req) => {
       const first = sizeEntries[0] || { stock: 0, price: null };
       sizeEntries = [{ size: NO_SIZE, stock: first.stock, price: first.price }];
     } else if (sizeEntries.length === 0) {
-      return NextResponse.json({ error: 'At least one size with stock is required' }, { status: 400 });
+      return NextResponse.json(
+        { error: isCommonMode ? 'At least one size is required' : 'At least one size with stock is required' },
+        { status: 400 }
+      );
     }
 
     const sizeChartImages = !categoryHasSizes
@@ -193,6 +211,9 @@ export const POST = requireAdmin(async (req) => {
           images: [images[i]],
           price: Number(price),
           compareAtPrice: Number(compareAtPrice) || 0,
+          // Each product gets its OWN shared pool of this size
+          stockMode: isCommonMode ? 'common' : 'size',
+          commonStock: isCommonMode ? Math.max(0, Number(commonStock) || 0) : 0,
           sizes: sizeEntries.map((s) => ({ ...s })),
         };
 

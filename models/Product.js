@@ -9,9 +9,17 @@ const VariantSchema = new mongoose.Schema(
     price: { type: Number, required: true },
     compareAtPrice: { type: Number, default: 0 },
 
+    // How stock is tracked for this colour:
+    //   'size'   -> every size has its own stock (sizes[].stock)
+    //   'common' -> ONE shared pool (commonStock). Customer still picks a size,
+    //               but every purchase is deducted from commonStock.
+    stockMode: { type: String, enum: ['size', 'common'], default: 'size' },
+    commonStock: { type: Number, default: 0, min: 0 },
+
     sizes: [
       {
         size: { type: String, required: true },
+        // Only used when stockMode = 'size'. Ignored (kept 0) in 'common' mode.
         stock: { type: Number, default: 0 },
         sku: { type: String },
         // Optional per-size price. null/0 = use the variant price above.

@@ -12,6 +12,31 @@ import { computeBasePrice } from '@/lib/pricing';
 import { sanitizeFreeShipping } from '@/lib/freeShipping';
 import { sanitizeOptionGroups } from '@/lib/optionGroups';
 import { sanitizeDiscount, liveDiscountQuery } from '@/lib/discount';
+import { NO_SIZE } from '@/lib/noSize';
+
+// Clean each variant's stock fields before saving.
+// - 'common' -> commonStock >= 0 and every size row's own stock is forced to 0
+//   (the shared pool is the only stock that counts).
+// - 'size'   -> commonStock reset to 0 (also the default when stockMode is missing).
+// - A no-size ("One Size") variant can never be common: there is nothing to choose.
+function sanitizeVariantStock(variants) {
+  if (!Array.isArray(variants)) return variants;
+  return variants.map((v) => {
+    if (!v) return v;
+
+    const hasRealSizes = (v.sizes || []).some((s) => s.size && s.size !== NO_SIZE);
+    const isCommon = v.stockMode === 'common' && hasRealSizes;
+
+    return {
+      ...v,
+      stockMode: isCommon ? 'common' : 'size',
+      commonStock: isCommon ? Math.max(0, Number(v.commonStock) || 0) : 0,
+      sizes: isCommon
+        ? (v.sizes || []).map((s) => ({ ...s, stock: 0 }))
+        : v.sizes,
+    };
+  });
+}
 
 // GET /api/products?category=slug&size=M&minPrice=0&maxPrice=2000&sort=newest&page=1&limit=20&flag=bestseller
 // Pass limit=all to skip pagination entirely and return every matching product.
@@ -129,6 +154,11 @@ export const POST = requireAdmin(async (req) => {
 
     // Clean admin-defined option groups (types + choices + extra prices)
     body.optionGroups = sanitizeOptionGroups(body.optionGroups);
+
+    // Clean stockMode / commonStock on every variant (per-size vs common stock)
+    if (Array.isArray(body.variants)) {
+      body.variants = sanitizeVariantStock(body.variants);
+    }
 
     const sku = await generateSku(body.category);
 
