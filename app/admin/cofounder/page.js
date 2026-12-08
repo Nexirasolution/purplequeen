@@ -1,20 +1,40 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import Link from 'next/link';
-import { Mic, Send, Square, Volume2, VolumeX, Headphones, Sparkles, ClipboardCheck } from 'lucide-react';
+import {
+  Mic,
+  Send,
+  Square,
+  Volume2,
+  VolumeX,
+  Headphones,
+  Sparkles,
+  ClipboardCheck,
+  IndianRupee,
+  Tag,
+  TrendingUp,
+  Package,
+  AlertTriangle,
+  Star,
+  Box,
+} from 'lucide-react';
 import ProposalCard from './ProposalCard';
 
 // Same tokens as AdminShell
-const INK = '#24052F';       // deep plum text
-const INK_SOFT = '#7A6685';  // muted plum-gray secondary text
-const PURPLE = '#4B087A';    // royal purple (primary)
-const GOLD = '#F7B900';      // buttons and premium details
-const WASH = '#F3E6F8';      // very light lavender fill
-const LINE = '#D9B4E8';      // lavender borders
-const PAPER = '#FFF5E8';     // ivory
+const INK = '#24052F';
+const INK_SOFT = '#7A6685';
+const PURPLE = '#4B087A';
+const GOLD = '#F7B900';
+const WASH = '#F3E6F8';
+const LINE = '#D9B4E8';
+const PAPER = '#FFF5E8';
+const MAGENTA = '#C21E8D'; // orb accent
+const BAD = '#C8103A';
+const GOOD = '#1B7F4B';
+
+// Where a product page lives on your storefront. Change if your route differs.
+const productPath = (slug) => `/product/${slug}`;
 
 const LANGS = [
   { code: 'en-IN', label: 'English' },
@@ -24,30 +44,22 @@ const LANGS = [
 ];
 
 const SUGGESTIONS = [
-  'Do a founder review: last 7 days vs the 7 before. What is working, what is broken, and what are the top 3 moves to grow sales?',
-  'Which products should I discount or bundle to clear slow stock without hurting margin?',
-  'How is repeat purchasing going, and what could bring customers back?',
+  'Do a founder review: last 7 days vs the 7 before. What is working, what is broken?',
+  'Which of my products is priced too low?',
   'Which sizes are about to sell out?',
-  'Any customer reviews waiting for approval?',
   'Is COD hurting us? Check returns and cancellations.',
 ];
 
-// Markdown styling for assistant replies
-const md = {
-  p: ({ node, ...p }) => <p className="mb-2 last:mb-0" {...p} />,
-  ul: ({ node, ...p }) => <ul className="list-disc pl-5 mb-2 space-y-0.5" {...p} />,
-  ol: ({ node, ...p }) => <ol className="list-decimal pl-5 mb-2 space-y-0.5" {...p} />,
-  strong: ({ node, ...p }) => <strong style={{ color: PURPLE }} {...p} />,
-  table: ({ node, ...p }) => (
-    <div className="overflow-x-auto my-2">
-      <table className="text-xs border-collapse" {...p} />
-    </div>
-  ),
-  th: ({ node, ...p }) => (
-    <th className="text-left px-2 py-1 font-medium" style={{ borderBottom: `1px solid ${LINE}` }} {...p} />
-  ),
-  td: ({ node, ...p }) => <td className="px-2 py-1" style={{ borderBottom: `1px solid ${LINE}` }} {...p} />,
+const ICONS = {
+  money: IndianRupee,
+  tag: Tag,
+  trend: TrendingUp,
+  stock: Package,
+  alert: AlertTriangle,
+  star: Star,
+  box: Box,
 };
+const toneColor = (t) => (t === 'bad' ? BAD : t === 'good' ? GOOD : PURPLE);
 
 // ---------- speech helpers ----------
 function cleanForSpeech(text) {
@@ -75,15 +87,16 @@ function chunkText(text, max = 180) {
   return out;
 }
 
+// ---------- small components ----------
 function Chip({ active, onClick, icon: Icon, label }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
+      className="flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
       style={{
-        borderRadius: 4,
+        borderRadius: 999,
         border: `1px solid ${active ? PURPLE : LINE}`,
         background: active ? PURPLE : PAPER,
         color: active ? PAPER : INK_SOFT,
@@ -94,29 +107,232 @@ function Chip({ active, onClick, icon: Icon, label }) {
   );
 }
 
+// The talking orb. state: idle | listening | thinking | speaking
+function Orb({ state, onClick }) {
+  const live = state !== 'idle';
+  const bars = [0.5, 0.9, 0.65, 1, 0.55];
+  const Bars = ({ flip }) => (
+    <div className="flex items-center gap-[5px]" style={{ height: 44 }} aria-hidden="true">
+      {(flip ? [...bars].reverse() : bars).map((h, i) => (
+        <span
+          key={i}
+          className={state === 'speaking' || state === 'listening' ? 'cf-bar' : ''}
+          style={{
+            width: 4,
+            height: 44 * h,
+            borderRadius: 4,
+            background: MAGENTA,
+            opacity: live ? 0.9 : 0.35,
+            transform: live ? undefined : 'scaleY(0.3)',
+            animationDelay: `${i * 0.12}s`,
+          }}
+        />
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="cf-orb flex items-center justify-center gap-4">
+      <Bars />
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label="Tap to talk"
+        className="relative grid place-items-center"
+        style={{ width: 112, height: 112, borderRadius: '50%' }}
+      >
+        {live && (
+          <>
+            <span className="cf-ring" style={{ borderColor: MAGENTA }} />
+            <span className="cf-ring" style={{ borderColor: PURPLE, animationDelay: '0.8s' }} />
+          </>
+        )}
+        <span
+          className={state === 'thinking' ? 'cf-spin' : ''}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: '50%',
+            padding: 4,
+            background: `conic-gradient(from 0deg, ${PURPLE}, ${MAGENTA}, ${GOLD}, ${MAGENTA}, ${PURPLE})`,
+            WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px))',
+            mask: 'radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px))',
+          }}
+        />
+        <span
+          className="grid place-items-center"
+          style={{
+            width: 92,
+            height: 92,
+            borderRadius: '50%',
+            background: `radial-gradient(circle at 35% 30%, #fff, ${WASH})`,
+            color: PURPLE,
+          }}
+        >
+          <Sparkles size={34} />
+        </span>
+      </button>
+      <Bars flip />
+    </div>
+  );
+}
+
+function InsightCard({ card, index, active, onPick }) {
+  const Icon = ICONS[card.icon] || TrendingUp;
+  const color = toneColor(card.tone);
+  return (
+    <button
+      type="button"
+      onClick={onPick}
+      className="cf-up w-full flex items-center gap-3 px-3 py-2.5 text-left"
+      style={{
+        animationDelay: `${0.3 + index * 0.55}s`,
+        borderRadius: 12,
+        background: '#fff',
+        border: `1px solid ${active ? color : LINE}`,
+        boxShadow: active ? `0 0 0 2px ${color}22` : 'none',
+      }}
+    >
+      <span
+        className="grid place-items-center shrink-0"
+        style={{ width: 34, height: 34, borderRadius: 8, background: WASH, color }}
+      >
+        <Icon size={17} />
+      </span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-sm font-medium" style={{ color: INK }}>
+          {card.headline}
+        </span>
+        {card.caption && (
+          <span className="block text-xs" style={{ color: INK_SOFT }}>
+            {card.caption}
+          </span>
+        )}
+      </span>
+      <span className="text-base font-semibold shrink-0" style={{ color }}>
+        {card.value}
+      </span>
+    </button>
+  );
+}
+
+// Right-hand stage: the big picture for the selected insight.
+function Stage({ card }) {
+  if (!card) {
+    return (
+      <div className="h-full grid place-items-center text-center px-8">
+        <div>
+          <Sparkles size={26} style={{ color: LINE, margin: '0 auto 10px' }} />
+          <p className="text-sm" style={{ color: INK_SOFT }}>
+            Ask your cofounder something. What it finds shows up here.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const color = toneColor(card.tone);
+
+  if (card.product) {
+    return (
+      <div key={card.id} className="cf-fade relative h-full flex flex-col">
+        <div
+          className="flex items-center gap-1.5 px-3 py-2"
+          style={{ borderBottom: `1px solid ${LINE}`, background: WASH }}
+        >
+          {['#E8A0A0', '#F2D58A', '#A8D5A2'].map((c) => (
+            <span key={c} style={{ width: 9, height: 9, borderRadius: '50%', background: c }} />
+          ))}
+          <span className="ml-2 text-[11px] truncate" style={{ color: INK_SOFT }}>
+            {productPath(card.product)}
+          </span>
+        </div>
+        <iframe
+          src={productPath(card.product)}
+          title="Storefront preview"
+          className="flex-1 w-full bg-white"
+          style={{ border: 0 }}
+        />
+        <div
+          className="cf-up absolute left-4 bottom-4 px-4 py-3"
+          style={{
+            animationDelay: '0.4s',
+            borderRadius: 12,
+            background: '#fff',
+            border: `1px solid ${color}`,
+            boxShadow: '0 8px 24px rgba(36,5,47,0.18)',
+            maxWidth: 'min(260px, calc(100% - 2rem))',
+          }}
+        >
+          <div className="text-xs" style={{ color: INK_SOFT }}>
+            {card.headline}
+          </div>
+          <div className="text-2xl font-semibold" style={{ color }}>
+            {card.value}
+          </div>
+          {card.caption && (
+            <div className="text-xs mt-0.5" style={{ color: INK_SOFT }}>
+              {card.caption}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div key={card.id} className="cf-fade h-full grid place-items-center text-center px-6">
+      <div>
+        <div className="text-xs mb-3" style={{ color: INK_SOFT }}>
+          {card.headline}
+        </div>
+        <div
+          className="font-semibold leading-none"
+          style={{ color, fontSize: 'clamp(48px, 9vw, 96px)', letterSpacing: '-0.02em' }}
+        >
+          {card.value}
+        </div>
+        {card.caption && (
+          <div
+            className="inline-block mt-5 px-3 py-1.5 text-xs"
+            style={{ borderRadius: 999, background: WASH, color }}
+          >
+            {card.caption}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function CofounderPage() {
-  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [speakReplies, setSpeakReplies] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [handsFree, setHandsFree] = useState(false);
   const [lang, setLang] = useState('ta-IN');
   const [micSupported, setMicSupported] = useState(false);
   const [notice, setNotice] = useState('');
+  const [caption, setCaption] = useState('');
+  const [insights, setInsights] = useState([]);
+  const [proposals, setProposals] = useState([]);
+  const [turn, setTurn] = useState(0);
+  const [active, setActive] = useState(0);
 
   // Refs hold the latest values for callbacks fired by the speech APIs.
   const messagesRef = useRef([]);
   const loadingRef = useRef(false);
   const recogRef = useRef(null);
   const sendRef = useRef(() => {});
-  const bottomRef = useRef(null);
+  const touchedRef = useRef(false);
+  const scrollRef = useRef(null);
   const langRef = useRef(lang);
-  const speakRef = useRef(speakReplies);
+  const mutedRef = useRef(muted);
   const handsFreeRef = useRef(handsFree);
   langRef.current = lang;
-  speakRef.current = speakReplies;
+  mutedRef.current = muted;
   handsFreeRef.current = handsFree;
 
   useEffect(() => {
@@ -135,9 +351,19 @@ export default function CofounderPage() {
     };
   }, []);
 
+  // New findings: bring the stage and cards back into view (matters on phones).
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages, loading]);
+    if (turn) scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [turn]);
+
+  // While the cofounder talks, walk the stage through the cards (until the owner taps one).
+  useEffect(() => {
+    if (!speaking || insights.length < 2) return;
+    const t = setInterval(() => {
+      if (!touchedRef.current) setActive((a) => (a + 1) % insights.length);
+    }, 6000);
+    return () => clearInterval(t);
+  }, [speaking, insights]);
 
   // ---------- text to speech ----------
   const stopSpeaking = useCallback(() => {
@@ -155,8 +381,7 @@ export default function CofounderPage() {
     const code = langRef.current;
     const voices = synth.getVoices();
     const voice =
-      voices.find((v) => v.lang === code) ||
-      voices.find((v) => v.lang.startsWith(code.split('-')[0]));
+      voices.find((v) => v.lang === code) || voices.find((v) => v.lang.startsWith(code.split('-')[0]));
 
     setSpeaking(true);
     parts.forEach((p, i) => {
@@ -227,7 +452,6 @@ export default function CofounderPage() {
       if (text) {
         sendRef.current(text);
       } else if (handsFreeRef.current) {
-        // Nothing heard: pause hands-free instead of looping on an open mic.
         handsFreeRef.current = false;
         setHandsFree(false);
         setNotice("Hands-free paused: I didn't hear anything.");
@@ -263,9 +487,9 @@ export default function CofounderPage() {
 
       const next = [...messagesRef.current, { role: 'user', content: text }];
       messagesRef.current = next;
-      setMessages(next);
       setInput('');
       setNotice('');
+      setCaption('');
       loadingRef.current = true;
       setLoading(true);
 
@@ -275,7 +499,7 @@ export default function CofounderPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             messages: next.map(({ role, content }) => ({ role, content })),
-            voice: speakRef.current,
+            voice: true, // short, spoken-style replies; the cards carry the numbers
             lang: langRef.current,
           }),
         });
@@ -288,14 +512,20 @@ export default function CofounderPage() {
           );
         }
 
-        const withReply = [
-          ...messagesRef.current,
-          { role: 'assistant', content: data.reply, proposals: data.proposals || [] },
-        ];
-        messagesRef.current = withReply;
-        setMessages(withReply);
+        messagesRef.current = [...messagesRef.current, { role: 'assistant', content: data.reply }];
+        setCaption(cleanForSpeech(data.reply));
 
-        if (speakRef.current) {
+        if (data.insights?.length) {
+          touchedRef.current = false;
+          setInsights(data.insights);
+          setActive(0);
+          setTurn((t) => t + 1);
+        }
+        if (data.proposals?.length) {
+          setProposals((old) => [...data.proposals, ...old.filter((o) => !data.proposals.some((p) => p.id === o.id))]);
+        }
+
+        if (!mutedRef.current) {
           speak(data.reply, () => {
             if (handsFreeRef.current) startListening();
           });
@@ -306,7 +536,6 @@ export default function CofounderPage() {
         setHandsFree(false);
         // Remove the failed question so a retry keeps the conversation valid.
         messagesRef.current = messagesRef.current.slice(0, -1);
-        setMessages(messagesRef.current);
         setInput(text);
       } finally {
         loadingRef.current = false;
@@ -323,8 +552,8 @@ export default function CofounderPage() {
     else startListening();
   }
 
-  function toggleSpeak() {
-    if (speakReplies) {
+  function toggleMute() {
+    if (!muted) {
       stopSpeaking();
       if (handsFree) {
         handsFreeRef.current = false;
@@ -332,7 +561,7 @@ export default function CofounderPage() {
         stopListening();
       }
     }
-    setSpeakReplies(!speakReplies);
+    setMuted(!muted);
   }
 
   function toggleHandsFree() {
@@ -343,9 +572,9 @@ export default function CofounderPage() {
       stopSpeaking();
     } else {
       handsFreeRef.current = true;
-      speakRef.current = true;
+      mutedRef.current = false;
       setHandsFree(true);
-      setSpeakReplies(true);
+      setMuted(false);
       startListening();
     }
   }
@@ -357,26 +586,55 @@ export default function CofounderPage() {
     }
   }
 
-  const status = listening ? 'Listening…' : loading ? 'Thinking…' : speaking ? 'Speaking…' : '';
+  const orbState = listening ? 'listening' : loading ? 'thinking' : speaking ? 'speaking' : 'idle';
+  const label =
+    orbState === 'listening'
+      ? 'Listening…'
+      : orbState === 'thinking'
+      ? 'Checking your store data…'
+      : orbState === 'speaking'
+      ? 'AI Cofounder is speaking'
+      : 'AI Cofounder';
+  const activeCard = insights[active] || null;
 
   return (
-    <div className="flex flex-col" style={{ height: 'calc(100dvh - 7rem)', minHeight: 420 }}>
+    <div className="cf-root flex flex-col">
+      <style>{`
+        @keyframes cf-bar { 0%,100% { transform: scaleY(0.3) } 50% { transform: scaleY(1) } }
+        @keyframes cf-ring { 0% { transform: scale(0.95); opacity: .55 } 100% { transform: scale(1.5); opacity: 0 } }
+        @keyframes cf-spin { to { transform: rotate(360deg) } }
+        @keyframes cf-up { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: none } }
+        @keyframes cf-fade { from { opacity: 0 } to { opacity: 1 } }
+        .cf-bar { animation: cf-bar 0.9s ease-in-out infinite }
+        .cf-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid; animation: cf-ring 2s ease-out infinite }
+        .cf-spin { animation: cf-spin 1.4s linear infinite }
+        .cf-up { opacity: 0; animation: cf-up .45s ease forwards }
+        .cf-fade { animation: cf-fade .4s ease both }
+        .cf-root { height: calc(100dvh - 6rem); min-height: 420px }
+        .cf-scroll { scrollbar-width: none }
+        .cf-scroll::-webkit-scrollbar { display: none }
+        @media (min-width: 1024px) { .cf-root { height: calc(100dvh - 7rem); min-height: 480px } }
+        @media (max-width: 640px) {
+          .cf-orb { transform: scale(0.78); margin: -12px 0 -10px }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .cf-bar, .cf-ring, .cf-spin, .cf-up, .cf-fade { animation: none !important; opacity: 1 }
+        }
+      `}</style>
+
       {/* Header */}
       <div
-        className="flex flex-wrap items-center justify-between gap-3 pb-3"
+        className="flex flex-col gap-2 pb-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
         style={{ borderBottom: `1px solid ${LINE}` }}
       >
-        <div className="flex items-center gap-2">
-          <Sparkles size={18} style={{ color: GOLD }} />
-          <h1 className="text-lg font-medium" style={{ color: PURPLE }}>
-            AI Cofounder
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-lg font-medium" style={{ color: PURPLE }}>
+          AI Cofounder
+        </h1>
+        <div className="cf-scroll flex items-center gap-2 overflow-x-auto whitespace-nowrap -mx-1 px-1 sm:overflow-visible sm:mx-0 sm:px-0">
           <Link
             href="/admin/cofounder/approvals"
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
-            style={{ borderRadius: 4, background: GOLD, color: INK }}
+            className="flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
+            style={{ borderRadius: 999, background: GOLD, color: INK }}
           >
             <ClipboardCheck size={14} /> Approvals
           </Link>
@@ -384,8 +642,8 @@ export default function CofounderPage() {
             value={lang}
             onChange={(e) => setLang(e.target.value)}
             aria-label="Voice language"
-            className="px-2 py-1.5 text-xs outline-none"
-            style={{ border: `1px solid ${LINE}`, borderRadius: 4, background: PAPER, color: INK }}
+            className="shrink-0 px-2 py-1.5 text-xs outline-none"
+            style={{ border: `1px solid ${LINE}`, borderRadius: 999, background: PAPER, color: INK }}
           >
             {LANGS.map((l) => (
               <option key={l.code} value={l.code}>
@@ -393,163 +651,171 @@ export default function CofounderPage() {
               </option>
             ))}
           </select>
-          <Chip
-            active={speakReplies}
-            onClick={toggleSpeak}
-            icon={speakReplies ? Volume2 : VolumeX}
-            label="Speak replies"
-          />
+          <Chip active={!muted} onClick={toggleMute} icon={muted ? VolumeX : Volume2} label={muted ? 'Voice off' : 'Voice on'} />
           {micSupported && (
             <Chip active={handsFree} onClick={toggleHandsFree} icon={Headphones} label="Hands-free" />
           )}
         </div>
       </div>
 
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto py-4 space-y-3">
-        {messages.length === 0 && (
-          <div className="pt-6 text-center">
-            <p className="text-sm mb-4" style={{ color: INK_SOFT }}>
-              Ask about sales, stock, orders, coupons or reviews. Type, or tap the mic and speak.
+      {/* Body: talk panel + stage */}
+      <div className="flex-1 min-h-0 grid grid-rows-1 gap-4 pt-3 lg:pt-4 lg:grid-cols-[minmax(320px,400px)_1fr]">
+        {/* Left: orb, cards, input */}
+        <div className="flex flex-col min-h-0">
+          <div className="shrink-0 text-center">
+            <Orb state={orbState} onClick={onMicClick} />
+            <p className="mt-3 text-sm font-medium" style={{ color: INK_SOFT }}>
+              {label}
             </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => send(s)}
-                  className="px-3 py-2 text-xs text-left"
-                  style={{ border: `1px solid ${LINE}`, borderRadius: 4, background: WASH, color: INK }}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {messages.map((m, i) => {
-          const mine = m.role === 'user';
-          return (
-            <div key={i} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className="max-w-[88%] px-3.5 py-2.5 text-sm"
+            {(caption || (listening && input)) && (
+              <p
+                className="mt-1 text-[13px] sm:text-sm px-2 mx-auto"
                 style={{
-                  borderRadius: 6,
-                  background: mine ? PURPLE : '#fff',
-                  color: mine ? PAPER : INK,
-                  border: mine ? 'none' : `1px solid ${LINE}`,
+                  color: INK,
+                  maxWidth: 360,
+                  display: '-webkit-box',
+                  WebkitLineClamp: 3,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
                 }}
               >
-                {mine ? (
-                  <span className="whitespace-pre-wrap">{m.content}</span>
-                ) : (
-                  <>
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={md}>
-                      {m.content}
-                    </ReactMarkdown>
-                    {m.proposals?.map((p) => (
-                      <ProposalCard key={p.id} initial={p} />
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => speak(m.content)}
-                      aria-label="Read this aloud"
-                      className="mt-2 flex items-center gap-1 text-[11px]"
-                      style={{ color: INK_SOFT }}
-                    >
-                      <Volume2 size={12} /> Listen
-                    </button>
-                  </>
-                )}
+                {listening ? input : caption}
+              </p>
+            )}
+          </div>
+
+          <div ref={scrollRef} className="cf-scroll flex-1 min-h-0 overflow-y-auto py-3 space-y-2">
+            {/* Phones: the stage sits above the cards (desktop has its own panel) */}
+            {activeCard && (
+              <div
+                className="lg:hidden overflow-hidden"
+                style={{
+                  border: `1px solid ${LINE}`,
+                  borderRadius: 14,
+                  background: '#fff',
+                  height: activeCard.product ? 320 : 190,
+                }}
+              >
+                <Stage card={activeCard} />
               </div>
-            </div>
-          );
-        })}
+            )}
 
-        {loading && (
-          <div className="flex justify-start">
+            {insights.length === 0 && proposals.length === 0 && !loading && (
+              <div className="flex flex-wrap justify-center gap-2 pt-2">
+                {SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => send(s)}
+                    className="w-full sm:w-auto px-3 py-2.5 text-xs text-left"
+                    style={{ border: `1px solid ${LINE}`, borderRadius: 10, background: WASH, color: INK }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {insights.map((c, i) => (
+              <InsightCard
+                key={`${turn}-${c.id}`}
+                card={c}
+                index={i}
+                active={i === active}
+                onPick={() => {
+                  touchedRef.current = true;
+                  setActive(i);
+                }}
+              />
+            ))}
+
+            {proposals.map((p) => (
+              <ProposalCard key={p.id} initial={p} />
+            ))}
+          </div>
+
+          {/* Input pill */}
+          <div className="shrink-0 pt-2" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+            {notice && (
+              <div className="text-xs mb-2" style={{ color: '#A33' }}>
+                {notice}
+              </div>
+            )}
             <div
-              className="px-3.5 py-2.5 text-sm animate-pulse"
-              style={{ borderRadius: 6, background: '#fff', border: `1px solid ${LINE}`, color: INK_SOFT }}
+              className="flex items-center gap-2 pl-4 pr-1.5 py-1.5"
+              style={{ border: `1px solid ${LINE}`, borderRadius: 999, background: '#fff' }}
             >
-              Checking your store data…
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={onKeyDown}
+                placeholder={listening ? 'Listening…' : 'Message AI Cofounder…'}
+                className="flex-1 min-w-0 bg-transparent outline-none text-base sm:text-sm"
+                style={{ color: INK }}
+              />
+              {speaking && (
+                <button
+                  type="button"
+                  onClick={stopSpeaking}
+                  aria-label="Stop speaking"
+                  className="grid place-items-center"
+                  style={{ width: 36, height: 36, borderRadius: '50%', background: PAPER, color: INK }}
+                >
+                  <Square size={15} />
+                </button>
+              )}
+              {micSupported && (
+                <button
+                  type="button"
+                  onClick={onMicClick}
+                  disabled={loading}
+                  aria-label={listening ? 'Stop listening' : 'Start voice input'}
+                  className={`grid place-items-center ${listening ? 'animate-pulse' : ''}`}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: '50%',
+                    background: listening ? GOLD : PAPER,
+                    color: listening ? INK : PURPLE,
+                    opacity: loading ? 0.5 : 1,
+                  }}
+                >
+                  <Mic size={16} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => send(input)}
+                disabled={loading || !input.trim()}
+                aria-label="Send"
+                className="grid place-items-center"
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: '50%',
+                  background: PURPLE,
+                  color: PAPER,
+                  opacity: loading || !input.trim() ? 0.45 : 1,
+                }}
+              >
+                <Send size={15} />
+              </button>
             </div>
+            {!micSupported && (
+              <p className="text-[11px] mt-2" style={{ color: INK_SOFT }}>
+                Voice input isn't supported in this browser. Use Chrome, Edge or Safari for the mic.
+              </p>
+            )}
           </div>
-        )}
-        <div ref={bottomRef} />
-      </div>
-
-      {/* Input */}
-      <div className="pt-3" style={{ borderTop: `1px solid ${LINE}` }}>
-        {(notice || status) && (
-          <div className="text-xs mb-2" style={{ color: notice ? '#A33' : INK_SOFT }}>
-            {notice || status}
-          </div>
-        )}
-        <div className="flex items-end gap-2">
-          <textarea
-            rows={1}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder={listening ? 'Listening…' : 'Ask about sales, stock, orders…'}
-            className="flex-1 resize-none px-3 py-2.5 text-base sm:text-sm outline-none"
-            style={{ border: `1px solid ${LINE}`, borderRadius: 4, background: '#fff', color: INK, maxHeight: 120 }}
-          />
-
-          {speaking && (
-            <button
-              type="button"
-              onClick={stopSpeaking}
-              aria-label="Stop speaking"
-              className="p-2.5"
-              style={{ borderRadius: 4, border: `1px solid ${LINE}`, background: PAPER, color: INK }}
-            >
-              <Square size={18} />
-            </button>
-          )}
-
-          {micSupported && (
-            <button
-              type="button"
-              onClick={onMicClick}
-              disabled={loading}
-              aria-label={listening ? 'Stop listening' : 'Start voice input'}
-              className={`p-2.5 ${listening ? 'animate-pulse' : ''}`}
-              style={{
-                borderRadius: 4,
-                border: `1px solid ${listening ? GOLD : LINE}`,
-                background: listening ? GOLD : PAPER,
-                color: listening ? INK : PURPLE,
-                opacity: loading ? 0.5 : 1,
-              }}
-            >
-              <Mic size={18} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => send(input)}
-            disabled={loading || !input.trim()}
-            aria-label="Send"
-            className="p-2.5"
-            style={{
-              borderRadius: 4,
-              background: GOLD,
-              color: INK,
-              opacity: loading || !input.trim() ? 0.5 : 1,
-            }}
-          >
-            <Send size={18} />
-          </button>
         </div>
-        {!micSupported && (
-          <p className="text-[11px] mt-2" style={{ color: INK_SOFT }}>
-            Voice input isn't supported in this browser. Use Chrome, Edge or Safari for the mic.
-          </p>
-        )}
+
+        {/* Right: stage (desktop only; on phones the cards carry the numbers) */}
+        <div
+          className="hidden lg:block min-h-0 overflow-hidden"
+          style={{ border: `1px solid ${LINE}`, borderRadius: 14, background: '#fff' }}
+        >
+          <Stage card={activeCard} />
+        </div>
       </div>
     </div>
   );

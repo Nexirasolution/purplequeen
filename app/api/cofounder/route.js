@@ -19,14 +19,15 @@ export const POST = requireAdmin(async (req) => {
   }
 
   try {
-    const { finalText, proposals } = await runAgent({
+    const { finalText, proposals, insights } = await runAgent({
       messages,
       voice: !!body.voice,
       lang: body.lang,
     });
     return Response.json({
       reply: finalText || "I couldn't come up with an answer. Please try again.",
-      proposals,
+      proposals: proposals || [],
+      insights: insights || [],
     });
   } catch (err) {
     console.error(err);
