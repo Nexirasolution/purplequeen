@@ -598,7 +598,7 @@ export default function CofounderPage() {
   const activeCard = insights[active] || null;
 
   return (
-    <div className="cf-root flex flex-col">
+    <div className="cf-root">
       <style>{`
         @keyframes cf-bar { 0%,100% { transform: scaleY(0.3) } 50% { transform: scaleY(1) } }
         @keyframes cf-ring { 0% { transform: scale(0.95); opacity: .55 } 100% { transform: scale(1.5); opacity: 0 } }
@@ -610,7 +610,22 @@ export default function CofounderPage() {
         .cf-spin { animation: cf-spin 1.4s linear infinite }
         .cf-up { opacity: 0; animation: cf-up .45s ease forwards }
         .cf-fade { animation: cf-fade .4s ease both }
-        .cf-root { height: calc(100dvh - 6rem); min-height: 420px }
+        .cf-root { display: flex; flex-direction: column; width: 100%; max-width: 100%; min-width: 0; overflow-x: clip; height: calc(100dvh - 6rem); min-height: 420px }
+        .cf-head { display: flex; flex-direction: column; gap: .5rem; padding-bottom: .75rem; min-width: 0 }
+        .cf-ctrls { display: flex; align-items: center; gap: .5rem; max-width: 100%; overflow-x: auto; white-space: nowrap }
+        .cf-body { flex: 1 1 0; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 1rem; padding-top: .75rem }
+        .cf-left { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
+        .cf-stage-m { overflow: hidden }
+        .cf-stage-d { display: none }
+        @media (min-width: 640px) {
+          .cf-head { flex-direction: row; align-items: center; justify-content: space-between; gap: .75rem }
+          .cf-ctrls { overflow: visible }
+        }
+        @media (min-width: 1024px) {
+          .cf-body { grid-template-columns: minmax(320px, 400px) minmax(0, 1fr); padding-top: 1rem }
+          .cf-stage-m { display: none }
+          .cf-stage-d { display: block; min-height: 0; overflow: hidden }
+        }
         .cf-scroll { scrollbar-width: none }
         .cf-scroll::-webkit-scrollbar { display: none }
         @media (min-width: 1024px) { .cf-root { height: calc(100dvh - 7rem); min-height: 480px } }
@@ -624,13 +639,13 @@ export default function CofounderPage() {
 
       {/* Header */}
       <div
-        className="flex flex-col gap-2 pb-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+        className="cf-head"
         style={{ borderBottom: `1px solid ${LINE}` }}
       >
         <h1 className="text-lg font-medium" style={{ color: PURPLE }}>
           AI Cofounder
         </h1>
-        <div className="cf-scroll flex items-center gap-2 overflow-x-auto whitespace-nowrap -mx-1 px-1 sm:overflow-visible sm:mx-0 sm:px-0">
+        <div className="cf-ctrls cf-scroll">
           <Link
             href="/admin/cofounder/approvals"
             className="flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs font-medium"
@@ -659,9 +674,9 @@ export default function CofounderPage() {
       </div>
 
       {/* Body: talk panel + stage */}
-      <div className="flex-1 min-h-0 grid grid-rows-1 gap-4 pt-3 lg:pt-4 lg:grid-cols-[minmax(320px,400px)_1fr]">
+      <div className="cf-body">
         {/* Left: orb, cards, input */}
-        <div className="flex flex-col min-h-0">
+        <div className="cf-left">
           <div className="shrink-0 text-center">
             <Orb state={orbState} onClick={onMicClick} />
             <p className="mt-3 text-sm font-medium" style={{ color: INK_SOFT }}>
@@ -688,7 +703,7 @@ export default function CofounderPage() {
             {/* Phones: the stage sits above the cards (desktop has its own panel) */}
             {activeCard && (
               <div
-                className="lg:hidden overflow-hidden"
+                className="cf-stage-m"
                 style={{
                   border: `1px solid ${LINE}`,
                   borderRadius: 14,
@@ -811,7 +826,7 @@ export default function CofounderPage() {
 
         {/* Right: stage (desktop only; on phones the cards carry the numbers) */}
         <div
-          className="hidden lg:block min-h-0 overflow-hidden"
+          className="cf-stage-d"
           style={{ border: `1px solid ${LINE}`, borderRadius: 14, background: '#fff' }}
         >
           <Stage card={activeCard} />
